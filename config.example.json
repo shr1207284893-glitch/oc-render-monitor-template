@@ -1,0 +1,22 @@
+{
+  "title": "渲染监测",
+  "subtitle": "Octane · 2560 × 1440 · 30 fps · 384 采样",
+  "port": 18765,
+  "outputDirectory": "./output",
+  "logDirectory": "./logs",
+  "logPattern": "^render.*\\.log$",
+  "shots": [
+    {
+      "id": "01",
+      "name": "场景全景",
+      "first": 1,
+      "last": 120
+    },
+    {
+      "id": "02",
+      "name": "产品特写",
+      "first": 121,
+      "last": 210
+    }
+  ]
+}
