@@ -47,3 +47,9 @@ RESULT 01 0
 ```
 
 服务只监听 `127.0.0.1`。项目配置和渲染日志留在本机。网页只读取文件和日志，渲染仍由 Cinema 4D / Octane 执行。
+
+## 翻帧与 EXR 通道
+
+点击镜头行打开序列，拖动帧条或用左右方向键翻看，点放大按钮查看原始分辨率。JPG 浏览只需要 Node.js。
+
+要查看 EXR 通道，在渲染机的 Python 环境中运行 `python -m pip install OpenEXR numpy Pillow`。启动服务前可用环境变量 `EXR_PYTHON` 指定该环境的 Python 可执行文件。在帧查看器中选择 EXR 图层即可检查当前帧的实际输出通道。

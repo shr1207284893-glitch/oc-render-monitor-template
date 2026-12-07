@@ -11,6 +11,11 @@ header{display:flex;justify-content:space-between;gap:16px;align-items:center;ma
 .summary{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:24px;display:grid;grid-template-columns:2.3fr 1fr 1fr;gap:25px}.metric{font-size:26px;font-weight:650;letter-spacing:-.02em;font-variant-numeric:tabular-nums}.overall{font-size:37px;line-height:1.2}.overall span{font-size:19px;font-weight:500;color:var(--muted)}.main-progress{display:flex;gap:12px;align-items:center;margin-top:10px}.main-progress strong{font-variant-numeric:tabular-nums;color:var(--accent)}progress{min-width:0;width:100%;height:7px;border:0;border-radius:9px;background:#303a48;appearance:none;overflow:hidden}progress::-webkit-progress-bar{background:#303a48}progress::-webkit-progress-value{background:var(--accent);border-radius:9px}progress::-moz-progress-bar{background:var(--accent)}
 .grid{display:grid;grid-template-columns:1.2fr 1fr;gap:24px;margin-top:28px;align-items:start}.heading{display:flex;justify-content:space-between;align-items:center;margin-bottom:10px}.rows{border-top:1px solid var(--line)}.row{display:grid;grid-template-columns:56px 1fr 1fr 78px;gap:11px;align-items:center;padding:8px 3px;border-bottom:1px solid var(--line);font-size:13px;min-height:34px}.row.current{background:#1c322e}.row span:last-child{text-align:right;font-variant-numeric:tabular-nums}.shot-id{color:var(--muted);font-variant-numeric:tabular-nums}.frame{width:100%;display:block;aspect-ratio:16/9;object-fit:contain;background:black;border-radius:9px;border:1px solid var(--line)}.meta{display:flex;justify-content:space-between;gap:10px;margin-top:8px}.footer{margin-top:15px}
 @media(max-width:780px){main{padding:23px 16px}.grid{grid-template-columns:1fr}.summary{grid-template-columns:1fr 1fr}.summary>div:first-child{grid-column:1/-1}header{align-items:flex-start}h1{font-size:24px}.metric{font-size:21px}}
+.row[role=button],#image{cursor:pointer}.row[role=button]:focus-visible{outline:2px solid #197d64}
+dialog{width:min(1200px,95vw);max-width:95vw;padding:16px;border:0;border-radius:12px;background:#172121;color:#e6efec}dialog::backdrop{background:#07100fcc}
+.tools{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:8px 0}.tools select,.tools button,.tools input{font:inherit}.tools select,.tools button{padding:5px 9px}.tools input[type=range]{flex:1;min-width:90px}
+#viewport{overflow:auto;height:min(68vh,800px);display:block;background:#080d0c;text-align:center}#inspectImage{height:100%;width:100%;object-fit:contain;vertical-align:top;cursor:zoom-in}#viewport.zoom #inspectImage{width:auto;height:auto;max-width:none;cursor:zoom-out}
+#inspectNote{display:block;min-height:1.4em;color:#ccded9}
 </style>
 </head>
 <body><main>
@@ -25,15 +30,52 @@ header{display:flex;justify-content:space-between;gap:16px;align-items:center;ma
   <section id="preview" hidden><h2 class="heading">最近出帧</h2><img class="frame" id="image" alt="最近写出的渲染帧"><div class="meta muted"><span id="preview-frame"></span><time id="preview-time"></time></div></section>
 </div>
 <small class="footer" id="poll" aria-live="polite"></small>
-</main>
+</main><dialog id="viewer"><div class="tools"><strong>序列检查</strong><select id="shotPick" aria-label="选择镜头"></select><select id="layerPick" aria-label="选择通道"></select><button id="zoomBtn">原尺寸</button><button id="closeBtn">关闭</button></div>
+<div id="viewport"><img id="inspectImage" alt="所选帧或通道"></div><div class="tools"><button id="prev">上一帧</button><input id="scrub" type="range" min="0" aria-label="选择已出帧"><button id="next">下一帧</button><output id="frameNo"></output></div><small id="inspectNote"></small></dialog>
 <script>
 const $=id=>document.getElementById(id);
 const clock=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false});
 const number=new Intl.NumberFormat('zh-CN');
-let previewKey;
+let previewKey, shotsNow=[], selFrame, selShot, layer='', layerList=[], task=0, objectURL, working=false;
+const view=$('viewer'), imageView=$('inspectImage');
+function openShot(id,frame){
+ const sh=shotsNow.find(s=>s.id===id);if(!sh?.frames.length)return;
+ $('shotPick').replaceChildren(...shotsNow.filter(s=>s.frames.length).map(s=>new Option(s.id+' '+s.name,s.id)));
+ selShot=id;$('shotPick').value=id;selFrame=frame??sh.frames[0];layer='';layerList=[];if(!view.open)view.showModal();requestView();
+}
+function requestView(){task++;if(!working)updateViewer()}
+async function updateViewer(){
+ working=true;
+ while(view.open){
+  const serial=task,sh=shotsNow.find(s=>s.id===selShot),idx=sh.frames.indexOf(selFrame);
+  const key=selShot+'/'+String(selFrame).padStart(4,'0');
+  $('scrub').max=sh.frames.length-1;$('scrub').value=idx;$('prev').disabled=idx<=0;$('next').disabled=idx===sh.frames.length-1;
+  $('frameNo').textContent='F'+String(selFrame).padStart(4,'0')+' · '+(idx+1)+' / '+sh.frames.length;
+  $('inspectNote').textContent='正在读取…';
+  if(!layer)imageView.src='/frame/'+key;
+  try {
+   const meta=await fetch('/exr/'+key);if(!meta.ok)throw Error();
+   const data=await meta.json();if(serial!==task)continue;
+   if(!data.layers.includes(layer))layer='';
+   $('layerPick').replaceChildren(new Option('JPG 成片',''),...data.layers.map(n=>new Option('EXR · '+n,n)));$('layerPick').value=layer;
+   if(layer){const r=await fetch('/exr/'+key+'?layer='+encodeURIComponent(layer));if(!r.ok)throw Error();const blob=await r.blob();if(serial!==task)continue;
+    if(objectURL)URL.revokeObjectURL(objectURL);objectURL=URL.createObjectURL(blob);imageView.src=objectURL;}
+   $('inspectNote').textContent=data.width+' × '+data.height+' · '+data.compression+' · '+data.layers.length+' 个通道组'+(layer.startsWith('Crypto')?' · ID 伪彩预览':'');
+  }catch{if(serial===task)$('inspectNote').textContent='通道暂时无法读取，可重新选帧重试。'}
+  if(serial===task)break;
+ }
+ working=false;
+}
+function step(d){const f=shotsNow.find(s=>s.id===selShot).frames;selFrame=f[Math.min(f.length-1,Math.max(0,f.indexOf(selFrame)+d))];requestView()}
+$('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);$('shotPick').onchange=e=>openShot(e.target.value);
+$('scrub').oninput=e=>{selFrame=shotsNow.find(s=>s.id===selShot).frames[+e.target.value];requestView()};
+$('layerPick').onchange=e=>{layer=e.target.value;requestView()};
+function zoom(){const on=$('viewport').classList.toggle('zoom');$('zoomBtn').textContent=on?'适应窗口':'原尺寸'}
+$('zoomBtn').onclick=zoom;imageView.onclick=zoom;$('closeBtn').onclick=()=>view.close();view.onclose=()=>{task++;if(objectURL)URL.revokeObjectURL(objectURL);objectURL=null};
+view.onkeydown=e=>{if(['SELECT','INPUT'].includes(e.target.tagName))return;if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();step(e.key==='ArrowRight'?1:-1)}};
 function draw(data){
  const {done,total,state,shots,latest,active,frame,sample,updated}=data;
- document.title=data.title||'渲染监测';
+ shotsNow=shots; document.title=data.title||'渲染监测';
  title.textContent=document.title;
  subtitle.textContent=data.subtitle||'';
  const percent=done/total*100;
@@ -57,10 +99,10 @@ function draw(data){
   const name=document.createElement('span');name.textContent=shot.name;
   const progress=document.createElement('progress');progress.max=shot.total;progress.value=shot.count;progress.setAttribute('aria-label',shot.name);
   const count=document.createElement('span');count.textContent=shot.count+' / '+shot.total;
-  row.append(id,name,progress,count);
+  row.append(id,name,progress,count);if(shot.count){row.tabIndex=0;row.setAttribute('role','button');row.setAttribute('aria-label','查看'+shot.name+'序列');row.onclick=()=>openShot(shot.id);row.onkeydown=e=>{if(e.key==='Enter')row.click()};}
   return row;
  }));
- if(latest){
+ if(latest){image.onclick=()=>openShot(latest.id,latest.frame);
   $('preview').hidden=false;
   const key=latest.id+'/'+String(latest.frame).padStart(4,'0');
   if(previewKey!==key){$('image').src='/frame/'+key;previewKey=key;}
@@ -84,4 +126,5 @@ refresh();
 </script>
 </body>
 </html>
+
 

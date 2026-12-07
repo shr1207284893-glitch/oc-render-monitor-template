@@ -1,3 +1,4 @@
+import {inspect} from './exr.mjs';
 import http from 'node:http';
 import { readFile, readdir, open, stat, statfs } from 'node:fs/promises';
 import path from 'node:path';
@@ -44,7 +45,9 @@ async function readLog() {
   const events = [...tail.matchAll(/(?:^RENDER|^RESULT) ([\d-]+) (\d+)(?: (\d+))?/gm)];
   const frame = [...tail.matchAll(/Starting render frame:\s*(\d+)/g)].at(-1);
   const sample = [...tail.matchAll(/cspp\/maxspp:(\d+)\/(\d+)/g)].at(-1);
-  const event = events.at(-1);
+  const shotId = path.basename(latest.filename).match(/four_dec07_(\d+)_run/)[1].padStart(2,'0');
+  const row=plan.find(([id])=>id===shotId);
+  const event = events.at(-1) ?? (row && [null,row[0],row[2],row[3]]);
   return {
     updated: latest.mtimeMs, shot: event?.[3] ? event[1] : null,
     first: event?.[3] ? Number(event[2]) : null,
@@ -56,24 +59,24 @@ async function readLog() {
 }
 
 async function readShot([id, name, first, last]) {
-  const folder = path.join(output, id);
+  const folder = path.join(output, id+'_'+name);
   const [jpg, exr] = await Promise.all([list(path.join(folder, 'JPG')), list(path.join(folder, 'EXR'))]);
   const images = new Set(jpg);
   const passes = new Set(exr);
-  let count = 0;
+  const frames=[]; let count = 0;
   let latest = null;
   for (let frame = first; frame <= last; frame++) {
-    const stem = id + '_' + String(frame).padStart(4, '0');
+    const stem = 'S03_' + id + '_' + String(frame).padStart(4, '0');
     if (!images.has(stem + '.jpg') || !passes.has(stem + '.exr')) continue;
     const jpgPath = path.join(folder, 'JPG', stem + '.jpg');
     const exrPath = path.join(folder, 'EXR', stem + '.exr');
     // The JPG is only written after Octane finishes saving the EXR.
     const [image, pass] = await Promise.all([stat(jpgPath), stat(exrPath)]);
     if (!image.size || !pass.size) continue;
-    count++;
+    count++; frames.push(frame);
     if (!latest || image.mtimeMs > latest.time) latest = { id, frame, time: image.mtimeMs };
   }
-  return { id, name, first, last, count, total: last-first+1, latest };
+  return { id, name, first, last, count, frames, total: last-first+1, latest };
 }
 
 async function collect() {
@@ -119,9 +122,19 @@ http.createServer(async (request, response) => {
       response.writeHead(200, {'Content-Type':'application/json; charset=utf-8'}).end(body);
       return;
     }
+    const xr=/^\/exr\/([0-9-]+)\/(\d{4})$/.exec(route);
+    if(xr){
+      const shot=plan.find(([id,,a,b])=>id===xr[1]&&+xr[2]>=a&&+xr[2]<=b);
+      if(!shot){response.writeHead(404).end();return}
+      const layer=new URL(request.url,'http://localhost').searchParams.get('layer');
+      const file=path.join(output,shot[0]+'_'+shot[1],'EXR','S03_'+shot[0]+'_'+xr[2]+'.exr');
+      await stat(file);
+      const body=await inspect(here,file,layer);
+      response.writeHead(200,{'Content-Type':layer===null?'application/json':'image/png'}).end(body);return;
+    }
     const match = /^\/frame\/([\d-]+)\/(\d{4})$/.exec(route);
     if (match && plan.some(([id,,a,b]) => id === match[1] && +match[2] >= a && +match[2] <= b)) {
-      const image = await readFile(path.join(output, match[1], 'JPG', match[1]+'_'+match[2]+'.jpg'));
+      const image = await readFile(path.join(output, match[1]+'_'+plan.find(([id]) => id===match[1])[1], 'JPG', 'S03_'+match[1]+'_'+match[2]+'.jpg'));
       response.writeHead(200, {'Content-Type':'image/jpeg'}).end(image);
       return;
     }
@@ -132,4 +145,6 @@ http.createServer(async (request, response) => {
     console.error(error.message);
   }
 }).listen(port, host, () => console.log('OC monitor http://' + host + ':' + port));
+
+
 
